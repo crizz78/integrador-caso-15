@@ -2,10 +2,8 @@ name: Automatizacion Inventario Restaurante
 
 on:
   schedule:
-    # Ejecuta todos los días a las 23:00 hora centro de México (05:00 UTC)
     - cron: '0 5 * * *'
   workflow_dispatch:
-    # Permite disparar el proceso manualmente en la demo sin tocar nada más
 
 jobs:
   ejecutar-flujo:
@@ -19,5 +17,12 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Ejecutar prueba de disparador
-        run: python -c "print('Disparador en la nube activo - Caso 15 Restaurante')"
+      - name: Instalar dependencias
+        run: pip install -r flujo/requirements.txt
+
+      - name: Ejecutar flujo de inventario y compras
+        env:
+          GOOGLE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: python flujo/procesar_inventario.py
