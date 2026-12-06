@@ -18,7 +18,7 @@ Sistema automatizado en la nube para el control de inventario, conversión de po
 
 ## Demostración en Video (2 min)
 
-* **Video de ejecución en la nube:** [Ver demostración completa (GitHub Actions + Google Sheets + Gmail)](https://pega-aqui-tu-enlace-del-video)
+* **Video de ejecución en la nube:** [Ver demostración completa (GitHub Actions + Google Sheets + Gmail)](https://youtu.be/Uc0MwlhfEFQ)
 * **Alcance demostrado:** Ejecución desatendida en servidores de GitHub sin intervención local, conversión exacta de unidades (`g→kg`, `ml→L`), idempotencia mediante columna `Estado`, aislamiento de fallas en `Bitacora_Errores` y envío automático de reportes PDF (`lista_compras.pdf` y `reporte_merma_semanal.pdf`).
 
 ---
