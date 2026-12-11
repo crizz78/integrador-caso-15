@@ -2,27 +2,33 @@ name: Automatizacion Inventario Restaurante
 
 on:
   schedule:
-    - cron: '0 5 * * *'
+    - cron: '0 5 * * *' # 23:00 CST (UTC-6) todos los días
   workflow_dispatch:
+    inputs:
+      forzar_reporte_semanal:
+        description: 'Forzar emision de reporte semanal de merma (true/false)'
+        required: false
+        default: 'false'
 
 jobs:
-  ejecutar-flujo:
+  ejecutar-corte:
     runs-on: ubuntu-latest
     steps:
-      - name: Descargar código del repositorio
+      - name: Descargar codigo del repositorio
         uses: actions/checkout@v4
 
-      - name: Configurar Python 3.12
+      - name: Configurar Python 3.12.4 exacto
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.12.4'
 
-      - name: Instalar dependencias
+      - name: Instalar dependencias fijadas
         run: pip install -r flujo/requirements.txt
 
-      - name: Ejecutar flujo de inventario y compras
+      - name: Ejecutar procesamiento de inventario y alertas
         env:
           GOOGLE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          FORZAR_REPORTE_SEMANAL: ${{ github.event.inputs.forzar_reporte_semanal || 'false' }}
         run: python flujo/procesar_inventario.py
