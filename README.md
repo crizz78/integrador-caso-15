@@ -2,7 +2,7 @@
 
 * **Estudiante:** Cristofer Yahir Herrera Rodríguez (`24660462`)
 * **Materia:** Fundamentos de Ingeniería de Software (`SCC-1007`) — Instituto Tecnológico de Matehuala
-* **Video de demostración (2 min):** [Ver recorrido completo del sistema](PEGAR_AQUI_EL_LINK_DE_TU_VIDEO)
+* **Video de demostración (2 min):** [Ver recorrido completo del sistema](https://youtu.be/863Ea71EHWw)
 * **Tablero Kanban (Público):** [Ver tablero en GitHub Projects](https://github.com/users/crizz78/projects)
 
 ---
