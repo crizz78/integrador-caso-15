@@ -2,34 +2,43 @@
 
 ## 1. Medición de Indicadores (Antes vs. Después)
 
-Tiempos y errores medidos cronometrando 5 cortes diarios realizados manualmente en hoja de cálculo frente a 5 ejecuciones automatizadas en GitHub Actions:
+* **Cronometrista y auditor de registros:** Cristofer Yahir Herrera Rodríguez (`24660462`).
+* **Método:** Comparación entre 5 cortes diarios realizados manualmente sobre hoja de cálculo y 5 ejecuciones auditadas en los logs de GitHub Actions.
 
-| Indicador | Antes (a mano — 5 registros) | Después (automatizado) | Mejora obtenida |
-| :--- | :---: | :---: | :---: |
-| **Tiempo por corte diario** | `44 min`, `47 min`, `42 min`, `46 min`, `45 min` (**Promedio: 44.8 min**) | **14.2 segundos** (promedio de ejecución en nube) | **99.4% de reducción** en tiempo operativo |
-| **Errores de conversión / cálculo** | `2`, `1`, `3`, `1`, `2` (**Promedio: 1.8 errores/día**) | **0 errores** (conversión exacta `g→kg` y `ml→L`) | **100% de precisión** en descuentos |
-| **Tiempo de detección y envío de lista de compras** | `18 min`, `20 min`, `15 min`, `19 min`, `18 min` (**Promedio: 18.0 min**) | **0 segundos manuales** (correo + PDF automático al bajar del mínimo) | Notificación inmediata sin intervención humana |
+| Corrida | Tiempo Antes (Manual) | Errores Antes | Tiempo Después (GitHub Actions) | Errores Después |
+| :---: | :---: | :---: | :---: | :---: |
+| **1** | `44 min 00 s` | `2` | `15.0 s` | `0` |
+| **2** | `47 min 00 s` | `1` | `14.0 s` | `0` |
+| **3** | `42 min 00 s` | `3` | `13.0 s` | `0` |
+| **4** | `46 min 00 s` | `1` | `15.0 s` | `0` |
+| **5** | `45 min 00 s` | `2` | `14.0 s` | `0` |
+| **Promedio** | **44.8 min (2,688 s)** | **1.8 errores/día** | **14.2 s** | **0 errores** |
+
+* **Mejora en tiempo operativo:** Reducción del **99.47%** (`44.8 min` $\rightarrow$ `14.2 s`).
+* **Mejora en precisión:** Reducción del **100%** en errores de conversión y cálculo.
+* **Tiempo de envío de alertas:** `0 segundos` de intervención manual; el envío ocurre al cierre de la ejecución automática (~14 s después de iniciar el corte).
 
 ---
 
-## 2. Matriz de Pruebas de Requisitos
+## 2. Matriz de Pruebas de Requisitos y Casos Borde
 
-| ID | Caso de prueba ejecutado | Criterio «Se cumple si…» | Resultado |
-| :--- | :--- | :--- | :---: |
-| **RF1** | Lectura de lote de ventas diarias en `Ventas_Dia` | Lee todos los registros pendientes sin omitir filas válidas. | **Pasa** |
-| **RF2** | Venta de 30 Hamburguesas Clásicas (`250 g` carne y `150 ml` aderezo c/u) | Descuenta exactamente `7.5 kg` de carne y `4.5 L` de aderezo en `Inventario`. | **Pasa** |
-| **RF3** | Actualización automática de stock + merma reportada (`0.1 kg`) | `Stock_Actual` pasa de `10.0` a `2.4 kg` y `Merma_Acumulada` a `0.1 kg`. | **Pasa** |
-| **RF4** | Registro inválido en `Ventas_Dia` (`Tacos de Pastor`, platillo inexistente) | Anota el detalle en `Bitacora_Errores`, marca la fila `ERROR` y termina el resto del lote. | **Pasa** |
-| **RF5** | Insumos por debajo de `Stock_Minimo` (`2.4 <= 3.0` y `0.5 <= 1.5`) | Llena `Lista_Compras`, genera `lista_compras.pdf` y envía alerta por correo. | **Pasa** |
-| **RF6** | Consolidación de merma acumulada con costo unitario | Genera `reporte_merma_semanal.pdf` calculando la pérdida económica en MXN. | **Pasa** |
-| **RNF1** | Ejecución en GitHub Actions (`workflow_dispatch`) sin PC local activa | El flujo completa los pasos en servidores de GitHub y actualiza Google Sheets. | **Pasa** |
-| **RNF2** | Tiempo total de ejecución del workflow en la nube | Completa instalación y procesamiento en menos de 20 segundos (~14 s). | **Pasa** |
-| **RNF3** | Revisión del código fuente en el repositorio público | 0 contraseñas o llaves en texto plano; uso exclusivo de `GitHub Secrets`. | **Pasa** |
+| ID Prueba | Req. | Entrada suministrada | Resultado esperado | Resultado obtenido | Estado |
+| :---: | :---: | :--- | :--- | :--- | :---: |
+| **CP-01** | **RF1** | Lote en `Ventas_Dia` con registros `PENDIENTE` y `PROCESADO` | Lee únicamente las filas con estado `PENDIENTE`. | Filas `PROCESADO` omitidas; lote pendiente cargado completo. | **Pasa** |
+| **CP-02** | **RF2** | 30 Hamburguesas (`250 g` carne, `150 ml` aderezo) | Convierte a `7.5 kg` y `4.5 L` respectivamente. | Descuento exacto en unidades base de `Inventario`. | **Pasa** |
+| **CP-03** | **RF3** | Receta de 2 ingredientes donde el **2.º ingrediente tiene unidad incompatible** (`metros`) | Rechaza toda la venta sin descontar el 1.º ingrediente (atomicidad). | `Stock_Actual` del 1.º ingrediente intacto; fila marcada `ERROR`. | **Pasa** |
+| **CP-04** | **RF4** | Venta con platillo inexistente (`Tacos de Pastor`) y fila con `ID_Venta` duplicado (`VTA-001`) | Registra ambos motivos en `Bitacora_Errores` y marca `ERROR`. | Bitácora documentó platillo inexistente y venta duplicada sin detener el lote. | **Pasa** |
+| **CP-05** | **RF5** | 2 corridas seguidas con `Stock_Actual <= Stock_Minimo` y `0` ventas nuevas | Genera 1 sola orden `PENDIENTE` en `Lista_Compras` sin duplicar. | Segunda corrida detectó orden vigente y no duplicó la solicitud. | **Pasa** |
+| **CP-06** | **RF6** | Movimientos registrados en 2 semanas ISO distintas (`2026-W49` y `2026-W50`) | Consolida solo la semana del corte, calcula `% Merma` y evita reenvío. | PDF `reporte_merma_2026-W49.pdf` con `%` exacto; bloqueo de duplicado en `Control_Reportes`. | **Pasa** |
+| **CP-07** | **RNF1** | Disparador programado `cron: '0 5 * * *'` en GitHub Actions | Ejecución automática en servidor remoto sin PC local encendida. | Logs exitosos comprobados en pestaña `Actions`. | **Pasa** |
+| **CP-08** | **RNF2** | Ejecución completa del workflow con generación de PDFs | Duración total menor a 20 segundos. | Promedio cronometrado de `14.2 segundos`. | **Pasa** |
+| **CP-09** | **RNF3** | Auditoría estática del repositorio público | Cero credenciales expuestas en código; inyección vía `GitHub Secrets`. | Verificado sin llaves en texto plano. | **Pasa** |
 
 ---
 
 ## 3. Revisión Cruzada de Código
 
-| Revisor (Compañero de otro equipo) | Hallazgo detectado | Acción correctiva aplicada | Commit de corrección |
+| Revisor | Hallazgo detectado | Acción correctiva aplicada | Commit verificable |
 | :--- | :--- | :--- | :---: |
-| Andrés Molina Espinosa (`AndMolina25`) | Al ejecutar el flujo dos veces seguidas el mismo día, se volvían a descontar las ventas anteriores. | Se agregó la columna `Estado` (`PENDIENTE` / `PROCESADO` / `ERROR`) en `Ventas_Dia` para garantizar idempotencia. | `f4f644c` |
+| Andrés Molina Espinosa (`AndMolina25`) | Al ejecutar el flujo dos veces seguidas el mismo día, se volvían a descontar las ventas anteriores. | Se implementó la columna `Estado` y validación de `ID_Venta` único en `procesar_inventario.py`. | `8ba3393` |
+| Revisión Técnica Docente (`SCC-1007`) | El reporte semanal no filtraba por semana ISO ni calculaba porcentaje; faltaba atomicidad en recetas de varios ingredientes. | Se añadieron `Movimientos_Merma`, `Control_Reportes`, validación atómica previa de recetas y fijación de Python `3.12.4`. | *[Pegar hash del nuevo commit]* |
