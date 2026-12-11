@@ -8,7 +8,6 @@ import gspread
 from google.oauth2.service_account import Credentials
 from fpdf import FPDF
 
-# Zona horaria Centro de México (UTC-6)
 TZ_MX = timezone(timedelta(hours=-6))
 
 
@@ -154,7 +153,6 @@ def main():
     ws_mov = sh.worksheet("Movimientos_Merma")
     ws_rep = sh.worksheet("Control_Reportes")
 
-    # 1. Cargar Inventario
     inv_rows = ws_inv.get_all_records()
     inventario = {}
     for idx, row in enumerate(inv_rows, start=2):
@@ -169,7 +167,6 @@ def main():
             "costo": float(row["Costo_Unitario"]),
         }
 
-    # 2. Cargar Recetas
     rec_rows = ws_rec.get_all_records()
     recetas = {}
     for row in rec_rows:
@@ -180,7 +177,6 @@ def main():
             "unidad": str(row["Unidad_Porcion"]).strip(),
         })
 
-    # 3. Procesamiento Atómico e Idempotente de Ventas
     vta_rows = ws_vta.get_all_records()
     ids_procesados_historicos = {
         str(r.get("ID_Venta", "")).strip()
@@ -204,7 +200,6 @@ def main():
         merma_raw = row.get("Merma_Reportada_Base", 0)
 
         try:
-            # Validar duplicado por ID_Venta
             if id_venta in ids_procesados_historicos:
                 raise ValueError(f"Venta duplicada detectada: '{id_venta}' ya fue procesada.")
 
@@ -221,7 +216,6 @@ def main():
             merma_total_vta = float(merma_raw)
             ingredientes = recetas[platillo]
 
-            # FASE DE VALIDACIÓN COMPLETA (Atómica: nada se modifica aún)
             descuentos_planeados = []
             num_ing = len(ingredientes)
             merma_por_ing = merma_total_vta / num_ing if num_ing > 0 else 0.0
@@ -248,7 +242,6 @@ def main():
 
                 descuentos_planeados.append((ins_id, consumo_base, merma_por_ing))
 
-            # FASE DE APLICACIÓN EN MEMORIA (Solo si toda la receta pasó)
             dt_vta = datetime.strptime(fecha_vta[:10], "%Y-%m-%d")
             sem_vta = obtener_semana_iso(dt_vta)
 
@@ -274,7 +267,6 @@ def main():
             ws_err.append_row([ahora_mx.strftime("%Y-%m-%d %H:%M"), platillo, str(e)])
             filas_estado_actualizadas.append((idx, "ERROR"))
 
-    # 4. Persistencia Segura: PRIMERO Inventario y Movimientos, LUEGO Estado en Ventas_Dia
     if ventas_procesadas > 0:
         for ins_id, datos in inventario.items():
             ws_inv.update(f"D{datos['fila']}:F{datos['fila']}", [[datos["stock"], datos["minimo"], datos["merma"]]])
@@ -282,9 +274,8 @@ def main():
             ws_mov.append_rows(nuevos_movimientos)
 
     for fila_idx, nuevo_estado in filas_estado_actualizadas:
-        ws_vta.update_cell(fila_idx, 6, nuevo_estado)  # Columna F = Estado (con ID_Venta en Col A)
+        ws_vta.update_cell(fila_idx, 6, nuevo_estado)
 
-    # 5. Reposición sin Duplicados en Lista_Compras
     compras_rows = ws_com.get_all_records()
     insumos_con_orden_pendiente = {
         str(r.get("ID_Insumo", "")).strip()
@@ -327,7 +318,6 @@ def main():
         adjuntos.append(ruta_compras)
         cuerpo_lineas.append(f"- COMPRAS: Se generaron {len(nuevas_compras_pdf)} nuevas ordenes de reposicion (ver PDF).")
 
-    # 6. Corte Semanal Real (Domingo == 6 o ejecución forzada para prueba)
     es_domingo = ahora_mx.weekday() == 6
     reportes_rows = ws_rep.get_all_records()
     semanas_ya_emitidas = {
@@ -359,11 +349,9 @@ def main():
             ws_rep.append_row([semana_actual, fecha_hoy, round(perdida_mxn, 2), "EMITIDO"])
             cuerpo_lineas.append(f"- MERMA SEMANAL ({semana_actual}): Perdida total de ${perdida_mxn:,.2f} MXN (ver PDF).")
 
-            # Reinicio controlado de Merma_Acumulada tras el corte semanal
             for ins_id, datos in inventario.items():
                 ws_inv.update_cell(datos["fila"], 6, 0.0)
 
-    # 7. Enviar correo SOLO si hay reportes nuevos generados
     if adjuntos:
         enviar_correo(
             os.environ["GMAIL_USER"],
