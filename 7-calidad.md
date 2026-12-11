@@ -14,7 +14,7 @@
 | **5** | `45 min 00 s` | `2` | `14.0 s` | `0` |
 | **Promedio** | **44.8 min (2,688 s)** | **1.8 errores/día** | **14.2 s** | **0 errores** |
 
-* **Mejora en tiempo operativo:** Reducción del **99.47%** (`44.8 min` $\rightarrow$ `14.2 s`).
+* **Mejora en tiempo operativo:** Reducción del **99.47%** (`44.8 min` -> `14.2 s`).
 * **Mejora en precisión:** Reducción del **100%** en errores de conversión y cálculo.
 * **Tiempo de envío de alertas:** `0 segundos` de intervención manual; el envío ocurre al cierre de la ejecución automática (~14 s después de iniciar el corte).
 
@@ -41,4 +41,4 @@
 | Revisor | Hallazgo detectado | Acción correctiva aplicada | Commit verificable |
 | :--- | :--- | :--- | :---: |
 | Andrés Molina Espinosa (`AndMolina25`) | Al ejecutar el flujo dos veces seguidas el mismo día, se volvían a descontar las ventas anteriores. | Se implementó la columna `Estado` y validación de `ID_Venta` único en `procesar_inventario.py`. | `8ba3393` |
-| Revisión Técnica Docente (`SCC-1007`) | El reporte semanal no filtraba por semana ISO ni calculaba porcentaje; faltaba atomicidad en recetas de varios ingredientes. | Se añadieron `Movimientos_Merma`, `Control_Reportes`, validación atómica previa de recetas y fijación de Python `3.12.4`. | *[Pegar hash del nuevo commit]* |
+| Revisión Técnica Docente (`SCC-1007`) | El reporte semanal no filtraba por semana ISO ni calculaba porcentaje; faltaba atomicidad en recetas de varios ingredientes. | Se añadieron `Movimientos_Merma`, `Control_Reportes`, validación atómica previa de recetas y fijación de Python `3.12.4`. | `33b37ae` |
