@@ -1,249 +1,377 @@
 import os
 import json
+import math
 import smtplib
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from email.message import EmailMessage
 import gspread
 from google.oauth2.service_account import Credentials
 from fpdf import FPDF
 
-
-def convertir_a_unidad_base(cantidad_porcion, unidad_porcion, unidad_inventario):
-    u_rec = str(unidad_porcion).lower().strip()
-    u_inv = str(unidad_inventario).lower().strip()
-
-    if u_rec == 'g' and u_inv == 'kg':
-        return float(cantidad_porcion) / 1000.0
-    elif u_rec == 'ml' and u_inv == 'l':
-        return float(cantidad_porcion) / 1000.0
-    elif u_rec == u_inv:
-        return float(cantidad_porcion)
-    else:
-        raise ValueError(f"Conversión incompatible: '{u_rec}' a '{u_inv}'")
+# Zona horaria Centro de México (UTC-6)
+TZ_MX = timezone(timedelta(hours=-6))
 
 
-def generar_pdf_reporte(titulo, subtitulo, encabezados, filas, nombre_archivo):
+def convertir_a_unidad_base(cantidad, unidad_receta, unidad_inventario):
+    u_rec = str(unidad_receta).strip().lower()
+    u_inv = str(unidad_inventario).strip().lower()
+
+    if u_rec == u_inv:
+        return float(cantidad)
+    if u_rec == "g" and u_inv == "kg":
+        return float(cantidad) / 1000.0
+    if u_rec == "ml" and u_inv == "l":
+        return float(cantidad) / 1000.0
+
+    raise ValueError(f"Conversión incompatible: '{unidad_receta}' a '{unidad_inventario}'")
+
+
+def es_numero_valido(valor):
+    try:
+        num = float(valor)
+        return math.isfinite(num) and num >= 0
+    except (ValueError, TypeError):
+        return False
+
+
+def obtener_semana_iso(fecha_dt):
+    iso = fecha_dt.isocalendar()
+    return f"{iso.year}-W{iso.week:02d}"
+
+
+def generar_pdf_compras(items_compras, ruta_salida):
     pdf = FPDF()
     pdf.add_page()
-    pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 10, titulo, new_x="LMARGIN", new_y="NEXT", align="C")
+    pdf.set_font("Arial", "B", 14)
+    pdf.cell(0, 10, "Orden de Compra Sugerida - El Sazon del Altiplano", ln=True, align="C")
+    pdf.set_font("Arial", "", 10)
+    pdf.cell(0, 8, f"Fecha de emision: {datetime.now(TZ_MX).strftime('%Y-%m-%d %H:%M')}", ln=True)
+    pdf.ln(4)
 
-    pdf.set_font("Helvetica", "I", 10)
-    pdf.cell(0, 8, subtitulo, new_x="LMARGIN", new_y="NEXT", align="C")
-    pdf.ln(5)
+    pdf.set_font("Arial", "B", 10)
+    pdf.cell(25, 8, "ID", 1)
+    pdf.cell(65, 8, "Insumo", 1)
+    pdf.cell(35, 8, "Stock Actual", 1)
+    pdf.cell(35, 8, "Stock Minimo", 1)
+    pdf.cell(30, 8, "A Pedir", 1, ln=True)
 
-    pdf.set_font("Helvetica", "B", 9)
-    ancho_col = 190 / len(encabezados)
-    for col in encabezados:
-        pdf.cell(ancho_col, 8, str(col), border=1, align="C")
-    pdf.ln()
+    pdf.set_font("Arial", "", 10)
+    for item in items_compras:
+        pdf.cell(25, 8, str(item["id"]), 1)
+        pdf.cell(65, 8, str(item["nombre"]), 1)
+        pdf.cell(35, 8, f"{item['actual']:.2f} {item['unidad']}", 1)
+        pdf.cell(35, 8, f"{item['minimo']:.2f} {item['unidad']}", 1)
+        pdf.cell(30, 8, f"{item['pedir']:.2f} {item['unidad']}", 1, ln=True)
 
-    pdf.set_font("Helvetica", "", 9)
-    for fila in filas:
-        for dato in fila:
-            pdf.cell(ancho_col, 8, str(dato), border=1, align="C")
-        pdf.ln()
-
-    pdf.output(nombre_archivo)
-    return nombre_archivo
+    pdf.output(ruta_salida)
 
 
-def enviar_correo(destinatario, asunto, cuerpo, adjuntos=None):
-    usuario = os.environ.get("GMAIL_USER")
-    clave = os.environ.get("GMAIL_APP_PASSWORD")
-    if not usuario or not clave or not destinatario:
-        print("Aviso: Credenciales de correo no configuradas; omitiendo envío SMTP.")
-        return
+def generar_pdf_merma_semanal(semana_iso, resumen_semanal, ruta_salida):
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Arial", "B", 14)
+    pdf.cell(0, 10, f"Reporte Semanal de Merma ({semana_iso})", ln=True, align="C")
+    pdf.set_font("Arial", "", 10)
+    pdf.cell(0, 8, f"Generado el: {datetime.now(TZ_MX).strftime('%Y-%m-%d %H:%M')} (Corte Dominical)", ln=True)
+    pdf.ln(4)
+
+    pdf.set_font("Arial", "B", 9)
+    pdf.cell(22, 8, "ID", 1)
+    pdf.cell(48, 8, "Insumo", 1)
+    pdf.cell(30, 8, "Consumo Sem.", 1)
+    pdf.cell(30, 8, "Merma Sem.", 1)
+    pdf.cell(28, 8, "% Merma", 1)
+    pdf.cell(32, 8, "Perdida ($)", 1, ln=True)
+
+    pdf.set_font("Arial", "", 9)
+    costo_total = 0.0
+    for ins_id, datos in resumen_semanal.items():
+        consumo = datos["consumo"]
+        merma = datos["merma"]
+        pct = (merma / consumo * 100.0) if consumo > 0 else (100.0 if merma > 0 else 0.0)
+        perdida = merma * datos["costo"]
+        costo_total += perdida
+
+        pdf.cell(22, 8, str(ins_id), 1)
+        pdf.cell(48, 8, str(datos["nombre"]), 1)
+        pdf.cell(30, 8, f"{consumo:.2f} {datos['unidad']}", 1)
+        pdf.cell(30, 8, f"{merma:.2f} {datos['unidad']}", 1)
+        pdf.cell(28, 8, f"{pct:.2f}%", 1)
+        pdf.cell(32, 8, f"${perdida:,.2f}", 1, ln=True)
+
+    pdf.ln(4)
+    pdf.set_font("Arial", "B", 11)
+    pdf.cell(0, 10, f"Perdida Economica Total de la Semana: ${costo_total:,.2f} MXN", ln=True)
+    pdf.output(ruta_salida)
+    return costo_total
+
+
+def enviar_correo(destinatario, asunto, cuerpo, adjuntos):
+    remitente = os.environ["GMAIL_USER"]
+    password = os.environ["GMAIL_APP_PASSWORD"]
 
     msg = EmailMessage()
     msg["Subject"] = asunto
-    msg["From"] = usuario
+    msg["From"] = remitente
     msg["To"] = destinatario
     msg.set_content(cuerpo)
 
-    for ruta in (adjuntos or []):
-        if ruta and os.path.exists(ruta):
+    for ruta in adjuntos:
+        if os.path.exists(ruta):
             with open(ruta, "rb") as f:
                 msg.add_attachment(
                     f.read(),
                     maintype="application",
                     subtype="pdf",
-                    filename=os.path.basename(ruta)
+                    filename=os.path.basename(ruta),
                 )
 
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
-        smtp.login(usuario, clave)
+        smtp.login(remitente, password)
         smtp.send_message(msg)
-    print(f"Correo enviado exitosamente a {destinatario}.")
 
 
-def ejecutar_flujo():
+def main():
+    ahora_mx = datetime.now(TZ_MX)
+    fecha_hoy = ahora_mx.strftime("%Y-%m-%d")
+    semana_actual = obtener_semana_iso(ahora_mx)
+    forzar_semanal = os.environ.get("FORZAR_REPORTE_SEMANAL", "false").lower() == "true"
+
     creds_dict = json.loads(os.environ["GOOGLE_CREDENTIALS_JSON"])
-    alcances = [
+    scopes = [
         "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/drive"
+        "https://www.googleapis.com/auth/drive",
     ]
-    creds = Credentials.from_service_account_info(creds_dict, scopes=alcances)
-    cliente = gspread.authorize(creds)
+    creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
+    gc = gspread.authorize(creds)
 
-    libro = cliente.open("Base_Datos_Restaurante_Caso15")
-    hoja_inv = libro.worksheet("Inventario")
-    hoja_rec = libro.worksheet("Recetas")
-    hoja_ven = libro.worksheet("Ventas_Dia")
-    hoja_com = libro.worksheet("Lista_Compras")
-    hoja_err = libro.worksheet("Bitacora_Errores")
+    sh = gc.open("Base_Datos_Restaurante_Caso15")
+    ws_inv = sh.worksheet("Inventario")
+    ws_rec = sh.worksheet("Recetas")
+    ws_vta = sh.worksheet("Ventas_Dia")
+    ws_com = sh.worksheet("Lista_Compras")
+    ws_err = sh.worksheet("Bitacora_Errores")
+    ws_mov = sh.worksheet("Movimientos_Merma")
+    ws_rep = sh.worksheet("Control_Reportes")
 
-    inventario_raw = hoja_inv.get_all_records()
-    recetas_raw = hoja_rec.get_all_records()
-    ventas_raw = hoja_ven.get_all_records()
-
-    # Mapear inventario por ID_Insumo
+    # 1. Cargar Inventario
+    inv_rows = ws_inv.get_all_records()
     inventario = {}
-    for idx, item in enumerate(inventario_raw, start=2):
-        inventario[str(item["ID_Insumo"]).strip()] = {
+    for idx, row in enumerate(inv_rows, start=2):
+        inv_id = str(row["ID_Insumo"]).strip()
+        inventario[inv_id] = {
             "fila": idx,
-            "data": item
+            "nombre": str(row["Nombre"]).strip(),
+            "unidad": str(row["Unidad_Inventario"]).strip(),
+            "stock": float(row["Stock_Actual"]),
+            "minimo": float(row["Stock_Minimo"]),
+            "merma": float(row["Merma_Acumulada"]),
+            "costo": float(row["Costo_Unitario"]),
         }
 
-    # Agrupar recetas por Platillo
-    recetas_por_platillo = {}
-    for r in recetas_raw:
-        platillo = str(r["Platillo"]).strip()
-        recetas_por_platillo.setdefault(platillo, []).append(r)
+    # 2. Cargar Recetas
+    rec_rows = ws_rec.get_all_records()
+    recetas = {}
+    for row in rec_rows:
+        platillo = str(row["Platillo"]).strip()
+        recetas.setdefault(platillo, []).append({
+            "id_insumo": str(row["ID_Insumo"]).strip(),
+            "cantidad": row["Cantidad_Porcion"],
+            "unidad": str(row["Unidad_Porcion"]).strip(),
+        })
 
-    ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    hoy = datetime.now().strftime("%Y-%m-%d")
+    # 3. Procesamiento Atómico e Idempotente de Ventas
+    vta_rows = ws_vta.get_all_records()
+    ids_procesados_historicos = {
+        str(r.get("ID_Venta", "")).strip()
+        for r in vta_rows
+        if str(r.get("Estado", "")).strip().upper() == "PROCESADO"
+    }
+
     ventas_procesadas = 0
+    filas_estado_actualizadas = []
+    nuevos_movimientos = []
 
-    # 1. Procesar únicamente ventas pendientes (evita doble descuento)
-    for idx_venta, venta in enumerate(ventas_raw, start=2):
-        estado = str(venta.get("Estado", "")).strip().upper()
+    for idx, row in enumerate(vta_rows, start=2):
+        estado = str(row.get("Estado", "")).strip().upper()
         if estado in ("PROCESADO", "ERROR"):
             continue
 
-        platillo = str(venta.get("Platillo", "")).strip()
+        id_venta = str(row.get("ID_Venta", f"ROW-{idx}")).strip()
+        fecha_vta = str(row.get("Fecha", fecha_hoy)).strip() or fecha_hoy
+        platillo = str(row.get("Platillo", "")).strip()
+        cant_raw = row.get("Cantidad_Vendida")
+        merma_raw = row.get("Merma_Reportada_Base", 0)
+
         try:
-            if not platillo:
-                raise ValueError("Fila con nombre de platillo vacío.")
+            # Validar duplicado por ID_Venta
+            if id_venta in ids_procesados_historicos:
+                raise ValueError(f"Venta duplicada detectada: '{id_venta}' ya fue procesada.")
 
-            cant_vendida = float(venta.get("Cantidad_Vendida", 0))
-            merma_rep = float(venta.get("Merma_Reportada_Base", 0) or 0)
+            if platillo not in recetas:
+                raise ValueError(f"El platillo '{platillo}' no existe en el catálogo de recetas.")
 
-            if cant_vendida <= 0:
-                raise ValueError(f"Cantidad vendida inválida ({cant_vendida}); debe ser mayor a 0.")
-            if merma_rep < 0:
-                raise ValueError(f"Merma reportada negativa ({merma_rep}).")
+            if not es_numero_valido(cant_raw) or float(cant_raw) <= 0:
+                raise ValueError(f"Cantidad vendida inválida: '{cant_raw}'.")
 
-            if platillo not in recetas_por_platillo:
-                raise KeyError(f"El platillo '{platillo}' no existe en el catálogo de recetas.")
+            if not es_numero_valido(merma_raw):
+                raise ValueError(f"Merma reportada inválida: '{merma_raw}'.")
 
-            ingredientes = recetas_por_platillo[platillo]
+            cant_vendida = float(cant_raw)
+            merma_total_vta = float(merma_raw)
+            ingredientes = recetas[platillo]
+
+            # FASE DE VALIDACIÓN COMPLETA (Atómica: nada se modifica aún)
+            descuentos_planeados = []
             num_ing = len(ingredientes)
+            merma_por_ing = merma_total_vta / num_ing if num_ing > 0 else 0.0
 
-            for i, ing in enumerate(ingredientes):
-                id_ins = str(ing["ID_Insumo"]).strip()
-                if id_ins not in inventario:
-                    raise KeyError(f"Insumo '{id_ins}' no encontrado en Inventario.")
+            for ing in ingredientes:
+                ins_id = ing["id_insumo"]
+                if ins_id not in inventario:
+                    raise ValueError(f"Insumo '{ins_id}' de la receta no existe en Inventario.")
+                if not es_numero_valido(ing["cantidad"]) or float(ing["cantidad"]) <= 0:
+                    raise ValueError(f"Porción inválida en receta para '{ins_id}'.")
 
-                ins_info = inventario[id_ins]["data"]
-                consumo_unitario = convertir_a_unidad_base(
-                    ing["Cantidad_Porcion"],
-                    ing["Unidad_Porcion"],
-                    ins_info["Unidad_Inventario"]
+                consumo_base = convertir_a_unidad_base(
+                    float(ing["cantidad"]) * cant_vendida,
+                    ing["unidad"],
+                    inventario[ins_id]["unidad"],
                 )
+                requerido_total = consumo_base + merma_por_ing
 
-                # Asignar merma reportada al ingrediente principal (índice 0) para no multiplicarla
-                merma_ing = merma_rep if i == 0 else 0.0
-                consumo_total = (consumo_unitario * cant_vendida) + merma_ing
+                if inventario[ins_id]["stock"] < requerido_total:
+                    raise ValueError(
+                        f"Stock insuficiente de '{inventario[ins_id]['nombre']}': "
+                        f"requiere {requerido_total:.2f}, disponible {inventario[ins_id]['stock']:.2f}."
+                    )
 
-                ins_info["Stock_Actual"] = round(float(ins_info["Stock_Actual"]) - consumo_total, 4)
-                ins_info["Merma_Acumulada"] = round(float(ins_info["Merma_Acumulada"]) + merma_ing, 4)
+                descuentos_planeados.append((ins_id, consumo_base, merma_por_ing))
 
-            hoja_ven.update_cell(idx_venta, 5, "PROCESADO")
+            # FASE DE APLICACIÓN EN MEMORIA (Solo si toda la receta pasó)
+            dt_vta = datetime.strptime(fecha_vta[:10], "%Y-%m-%d")
+            sem_vta = obtener_semana_iso(dt_vta)
+
+            for ins_id, consumo_base, merma_ing in descuentos_planeados:
+                inventario[ins_id]["stock"] = round(inventario[ins_id]["stock"] - (consumo_base + merma_ing), 4)
+                inventario[ins_id]["merma"] = round(inventario[ins_id]["merma"] + merma_ing, 4)
+
+                nuevos_movimientos.append([
+                    fecha_vta[:10],
+                    sem_vta,
+                    ins_id,
+                    inventario[ins_id]["nombre"],
+                    round(consumo_base, 4),
+                    round(merma_ing, 4),
+                    inventario[ins_id]["costo"],
+                ])
+
+            ids_procesados_historicos.add(id_venta)
+            filas_estado_actualizadas.append((idx, "PROCESADO"))
             ventas_procesadas += 1
 
         except Exception as e:
-            hoja_err.append_row([ahora, platillo or "SIN_NOMBRE", str(e)])
-            hoja_ven.update_cell(idx_venta, 5, "ERROR")
-            print(f"Error registrado en fila {idx_venta}: {e}")
+            ws_err.append_row([ahora_mx.strftime("%Y-%m-%d %H:%M"), platillo, str(e)])
+            filas_estado_actualizadas.append((idx, "ERROR"))
 
-    # 2. Actualizar Inventario en Google Sheets, detectar mínimos y preparar reporte de merma
-    lista_compras_pdf = []
-    reporte_merma_pdf = []
-    costo_total_merma = 0.0
+    # 4. Persistencia Segura: PRIMERO Inventario y Movimientos, LUEGO Estado en Ventas_Dia
+    if ventas_procesadas > 0:
+        for ins_id, datos in inventario.items():
+            ws_inv.update(f"D{datos['fila']}:F{datos['fila']}", [[datos["stock"], datos["minimo"], datos["merma"]]])
+        if nuevos_movimientos:
+            ws_mov.append_rows(nuevos_movimientos)
 
-    for id_ins, info in inventario.items():
-        fila_num = info["fila"]
-        d = info["data"]
-        stock_act = float(d["Stock_Actual"])
-        stock_min = float(d["Stock_Minimo"])
-        merma_acum = float(d["Merma_Acumulada"])
-        costo_unit = float(d.get("Costo_Unitario", 0) or 0)
+    for fila_idx, nuevo_estado in filas_estado_actualizadas:
+        ws_vta.update_cell(fila_idx, 6, nuevo_estado)  # Columna F = Estado (con ID_Venta en Col A)
 
-        hoja_inv.update_cell(fila_num, 4, stock_act)
-        hoja_inv.update_cell(fila_num, 6, merma_acum)
+    # 5. Reposición sin Duplicados en Lista_Compras
+    compras_rows = ws_com.get_all_records()
+    insumos_con_orden_pendiente = {
+        str(r.get("ID_Insumo", "")).strip()
+        for r in compras_rows
+        if str(r.get("Estado", "PENDIENTE")).strip().upper() == "PENDIENTE"
+    }
 
-        # Verificar stock mínimo (RF5)
-        if stock_act <= stock_min:
-            pedir = round((stock_min * 2) - stock_act, 2)
-            hoja_com.append_row([
-                hoy, id_ins, d["Nombre"], stock_act, stock_min, pedir, d["Unidad_Inventario"]
+    nuevas_compras_pdf = []
+    for ins_id, datos in inventario.items():
+        if datos["stock"] <= datos["minimo"] and ins_id not in insumos_con_orden_pendiente:
+            sugerido = round((datos["minimo"] * 2) - datos["stock"], 2)
+            ws_com.append_row([
+                fecha_hoy,
+                ins_id,
+                datos["nombre"],
+                datos["stock"],
+                datos["minimo"],
+                sugerido,
+                datos["unidad"],
+                "PENDIENTE",
             ])
-            lista_compras_pdf.append([
-                id_ins, d["Nombre"], f"{stock_act} {d['Unidad_Inventario']}", f"{pedir} {d['Unidad_Inventario']}"
-            ])
+            nuevas_compras_pdf.append({
+                "id": ins_id,
+                "nombre": datos["nombre"],
+                "actual": datos["stock"],
+                "minimo": datos["minimo"],
+                "pedir": sugerido,
+                "unidad": datos["unidad"],
+            })
 
-        # Acumular datos para reporte de merma (RF6)
-        if merma_acum > 0:
-            costo_merma = round(merma_acum * costo_unit, 2)
-            costo_total_merma += costo_merma
-            reporte_merma_pdf.append([
-                id_ins,
-                d["Nombre"],
-                f"{merma_acum} {d['Unidad_Inventario']}",
-                f"${costo_merma:.2f}"
-            ])
-
-    # 3. Generar PDFs y enviar notificaciones por correo
     adjuntos = []
-    resumen_texto = [
-        f"Corte automático ejecutado: {ahora}",
+    cuerpo_lineas = [
+        f"Corte ejecutado: {ahora_mx.strftime('%Y-%m-%d %H:%M:%S')} (Hora Centro MX)",
         f"Ventas procesadas en este lote: {ventas_procesadas}",
-        ""
     ]
 
-    if lista_compras_pdf:
-        ruta_compras = generar_pdf_reporte(
-            "Lista de Compras Sugerida (Stock Minimo)",
-            f"Restaurante El Sazon del Altiplano - Fecha: {hoy}",
-            ["ID", "Insumo", "Stock Actual", "A Pedir"],
-            lista_compras_pdf,
-            "lista_compras.pdf"
-        )
+    if nuevas_compras_pdf:
+        ruta_compras = "lista_compras.pdf"
+        generar_pdf_compras(nuevas_compras_pdf, ruta_compras)
         adjuntos.append(ruta_compras)
-        resumen_texto.append(f"- ALERTA: {len(lista_compras_pdf)} insumo(s) alcanzaron el stock mínimo (ver PDF adjunto).")
+        cuerpo_lineas.append(f"- COMPRAS: Se generaron {len(nuevas_compras_pdf)} nuevas ordenes de reposicion (ver PDF).")
 
-    if reporte_merma_pdf:
-        ruta_merma = generar_pdf_reporte(
-            "Reporte Consolidado de Merma",
-            f"Restaurante El Sazon del Altiplano - Costo Total Merma: ${costo_total_merma:.2f}",
-            ["ID", "Insumo", "Merma Acum.", "Perdida ($ MXN)"],
-            reporte_merma_pdf,
-            "reporte_merma_semanal.pdf"
-        )
-        adjuntos.append(ruta_merma)
-        resumen_texto.append(f"- MERMA: Perdida acumulada registrada por ${costo_total_merma:.2f} MXN (ver PDF adjunto).")
+    # 6. Corte Semanal Real (Domingo == 6 o ejecución forzada para prueba)
+    es_domingo = ahora_mx.weekday() == 6
+    reportes_rows = ws_rep.get_all_records()
+    semanas_ya_emitidas = {
+        str(r.get("Semana_ISO", "")).strip()
+        for r in reportes_rows
+        if str(r.get("Estado", "")).strip().upper() == "EMITIDO"
+    }
 
+    if (es_domingo or forzar_semanal) and semana_actual not in semanas_ya_emitidas:
+        mov_rows = ws_mov.get_all_records()
+        resumen_sem = {}
+        for m in mov_rows:
+            if str(m.get("Semana_ISO", "")).strip() == semana_actual:
+                i_id = str(m["ID_Insumo"]).strip()
+                resumen_sem.setdefault(i_id, {
+                    "nombre": m["Nombre"],
+                    "unidad": inventario.get(i_id, {}).get("unidad", "u"),
+                    "consumo": 0.0,
+                    "merma": 0.0,
+                    "costo": float(m["Costo_Unitario"]),
+                })
+                resumen_sem[i_id]["consumo"] += float(m["Consumo_Base"])
+                resumen_sem[i_id]["merma"] += float(m["Merma_Base"])
+
+        if resumen_sem:
+            ruta_merma = f"reporte_merma_{semana_actual}.pdf"
+            perdida_mxn = generar_pdf_merma_semanal(semana_actual, resumen_sem, ruta_merma)
+            adjuntos.append(ruta_merma)
+            ws_rep.append_row([semana_actual, fecha_hoy, round(perdida_mxn, 2), "EMITIDO"])
+            cuerpo_lineas.append(f"- MERMA SEMANAL ({semana_actual}): Perdida total de ${perdida_mxn:,.2f} MXN (ver PDF).")
+
+            # Reinicio controlado de Merma_Acumulada tras el corte semanal
+            for ins_id, datos in inventario.items():
+                ws_inv.update_cell(datos["fila"], 6, 0.0)
+
+    # 7. Enviar correo SOLO si hay reportes nuevos generados
     if adjuntos:
         enviar_correo(
-            os.environ.get("GMAIL_USER"),
-            f"Reporte Inventario, Compras y Merma - Restaurante ({hoy})",
-            "\n".join(resumen_texto),
-            adjuntos
+            os.environ["GMAIL_USER"],
+            f"Reporte Inventario y Compras ({fecha_hoy})",
+            "\n".join(cuerpo_lineas),
+            adjuntos,
         )
-
-    print(f"Flujo terminado. Ventas procesadas: {ventas_procesadas}.")
 
 
 if __name__ == "__main__":
-    ejecutar_flujo()
+    main()
